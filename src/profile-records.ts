@@ -1,0 +1,53 @@
+import type { Pool } from 'pg';
+import type { Candidate, MockService } from './mock-profiles';
+
+type RecordRow = Candidate & { id: string; subjectKey: string; version: number };
+const table = 'siae_hra_apis.mock_profiles';
+const fields = 'id, subject_key AS "subjectKey", available, payload AS data, version';
+
+export function profileRecords(pool: Pool, service: MockService) {
+  return {
+    async list() {
+      const { rows } = await pool.query<RecordRow>(`
+        SELECT ${fields} FROM ${table}
+        WHERE service = $1 AND deleted_at IS NULL ORDER BY created_at, id
+      `, [service]);
+      return rows.map(row => ({ simulated: true, ...row }));
+    },
+    async find(id: string) {
+      const { rows } = await pool.query<RecordRow>(`
+        SELECT ${fields} FROM ${table} WHERE service = $1 AND id = $2 AND deleted_at IS NULL
+      `, [service, id]);
+      return rows[0];
+    },
+    async create(subjectKey: string, profile: Candidate) {
+      const { rows } = await pool.query<RecordRow>(`
+        INSERT INTO ${table} AS current (service, subject_key, available, payload)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (service, subject_key) DO UPDATE SET
+          available = EXCLUDED.available, payload = EXCLUDED.payload,
+          version = current.version + 1, deleted_at = NULL
+        WHERE current.deleted_at IS NOT NULL
+          OR (NOT current.available AND EXCLUDED.available)
+        RETURNING ${fields}
+      `, [service, subjectKey, profile.available, profile.data]);
+      return rows[0];
+    },
+    async update(id: string, profile: Candidate) {
+      const { rows } = await pool.query<RecordRow>(`
+        UPDATE ${table} SET available = $3, payload = $4, version = version + 1
+        WHERE service = $1 AND id = $2 AND deleted_at IS NULL
+        RETURNING ${fields}
+      `, [service, id, profile.available, profile.data]);
+      return rows[0];
+    },
+    async remove(id: string) {
+      const { rows } = await pool.query<RecordRow>(`
+        UPDATE ${table} SET available = false, payload = NULL, version = version + 1, deleted_at = now()
+        WHERE service = $1 AND id = $2 AND deleted_at IS NULL
+        RETURNING ${fields}
+      `, [service, id]);
+      return rows[0];
+    },
+  };
+}

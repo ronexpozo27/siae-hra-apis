@@ -1,0 +1,7 @@
+# Especificaciones — APIs simuladas
+Servicio Express TypeScript sin frontend, repositorio y despliegue propios. Seis dominios: HC, laboratorio, imágenes, seguros, farmacia y banco de sangre. No consultar RENIEC ni almacenar nombres reales, nacimiento o DNI en claro. Recibir subjectKey HMAC estable generado por el monolito. Todos los datos clínicos son sintéticos y etiquetados simulated:true.
+- Perfil por servicio y subjectKey, generado una sola vez, incluso ausencia; UNIQUE, transacción e inserción ON CONFLICT. Leer ganador. CRUD explícito no regenera al borrar; conservar perfil vacío.
+- HC y seguros disponibles o no disponibles; seguros activos identifican aseguradora. Laboratorio e imágenes devuelven informes ficticios persistentes. Fallo de API es distinto de ausencia.
+- Órdenes a laboratorio, imágenes, farmacia y banco de sangre; solicitudes farmacia por sección/sala/cama/cantidad. Identificador y estado persistentes; idempotencia y CRUD remoto. Nunca ejecutar prestación real.
+- Autenticación de servicio, validación, errores HTTP, pruebas locales y logs sin datos sensibles. Despliegue manual en un servicio Cloud Run independiente con HTTPS, PostgreSQL propio y secretos externos.
+- Aceptación: el mismo sujeto conserva su perfil tras reinicio, redespliegue y concurrencia. Se rechaza el acceso anónimo salvo a `/healthz`. Las pruebas locales y la verificación posterior al despliegue manual deben pasar.

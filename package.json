@@ -1,0 +1,24 @@
+{
+  "name": "siae-hra-apis",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": "^26.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "db:migrate": "node --env-file-if-exists=.env dist/migrate.js",
+    "test": "node --env-file-if-exists=.env --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.0.0",
+    "@types/pg": "^8.23.1",
+    "typescript": "~6.0.0"
+  }
+}
