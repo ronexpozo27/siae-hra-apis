@@ -39,6 +39,7 @@ export function profileRecords(pool: Pool, service: MockService) {
           payload = CASE WHEN service = 'hc' AND $3 AND payload ? 'summary'
             THEN jsonb_set(payload || $4::jsonb, '{summary,reviewCount}',
               to_jsonb(greatest((payload #>> '{summary,reviewCount}')::int, jsonb_array_length($4::jsonb -> 'attentions'))))
+            WHEN service = 'lab' AND $3 AND payload ? 'panel' THEN payload || $4::jsonb
             ELSE $4::jsonb END,
           version = version + 1, origin = 'manual'
         WHERE service = $1 AND id = $2 AND deleted_at IS NULL

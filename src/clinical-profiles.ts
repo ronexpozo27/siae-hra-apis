@@ -14,11 +14,12 @@ function pastDate(days: number): string {
 }
 
 export async function generateClinicalProfile(service: MockService, client: PoolClient): Promise<Candidate> {
-  if (service === 'hc') {
+  if (service === 'hc' || service === 'lab') {
+    const catalog = service === 'hc' ? 'clinical_history_templates' : 'lab_result_templates';
     const { rows: [template] } = await client.query<{ payload: Extract<Candidate, { available: true }>['data'] }>(
-      'SELECT payload FROM siae_hra_apis.clinical_history_templates ORDER BY random() LIMIT 1',
+      `SELECT payload FROM siae_hra_apis.${catalog} ORDER BY random() LIMIT 1`,
     );
-    if (!template) throw new Error('Catálogo de historiales sintéticos vacío.');
+    if (!template) throw new Error('Catálogo de perfiles sintéticos vacío.');
     return { available: true, data: template.payload };
   }
   if (randomInt(2) === 0) return { available: false, data: null };
@@ -27,14 +28,6 @@ export async function generateClinicalProfile(service: MockService, client: Pool
   }
 
   const recentOffset = randomInt(1, 180);
-  if (service === 'lab') {
-    return { available: true, data: { results: [{
-      date: pastDate(recentOffset),
-      exam: exams[randomInt(exams.length)],
-      result: labResults[randomInt(labResults.length)],
-      status: 'disponible',
-    }] } };
-  }
   if (service === 'img') {
     return { available: true, data: { reports: [{
       date: pastDate(recentOffset),

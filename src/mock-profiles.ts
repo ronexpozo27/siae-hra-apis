@@ -36,7 +36,7 @@ export async function getOrCreateMockProfile(
   const key = [service, subjectKey];
   const select = `
     SELECT available, payload AS data, version,
-      (service = 'hc' AND NOT available AND origin = 'automatic' AND deleted_at IS NULL) AS recoverable
+      (service IN ('hc', 'lab') AND NOT available AND origin = 'automatic' AND deleted_at IS NULL) AS recoverable
     FROM siae_hra_apis.mock_profiles
     WHERE service = $1 AND subject_key = $2
   `;

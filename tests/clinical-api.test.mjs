@@ -264,13 +264,55 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
     api.request('POST', '/mock/v1/orders', status, body, auth, key ? { 'Idempotency-Key': key } : {});
   const snapshots = [];
 
-  await context.test('genera ambos estados, mantiene los resultados y valida el acceso', async () => {
+  await context.test('catálogo LAB, seed idempotente y recuperación concurrente', async () => {
+    const catalog = async () => (await pool.query('SELECT code, payload FROM siae_hra_apis.lab_result_templates ORDER BY code')).rows;
+    const templates = await catalog();
+    assert.deepEqual(templates.map(row => row.code), Array.from({ length: 100 }, (_, i) => 'LAB-SIM-' + String(i + 1).padStart(3, '0')));
+    await pool.query(await readFile(new URL('../database/migrations/008_lab_result_templates.sql', import.meta.url), 'utf8'));
+    assert.deepEqual(await catalog(), templates);
+    for (const { code, payload } of templates) {
+      assert.equal(payload.panel.code, code);
+      assert.deepEqual(payload.panel.groups.map(group => [group.name, group.rows.length]),
+        [['Hemograma', 4], ['Bioquímica', 3], ['Perfil lipídico', 4], ['Coagulación', 2], ['Examen de orina', 5]]);
+    }
+    assert.ok(new Set(templates.map(row => row.payload.panel.groups[0].rows[0].result)).size > 1);
+    const automatic = newKey();
+    const unknown = newKey();
+    await pool.query("INSERT INTO siae_hra_apis.mock_profiles (service, subject_key, available, origin) VALUES ('lab', $1, false, 'automatic'), ('lab', $2, false, 'unknown')", [automatic, unknown]);
+    const [result, ...parallel] = await Promise.all(Array.from({ length: 8 }, () => query('lab', automatic)));
+    assert.equal(result.version, 2);
+    assert.ok(result.available);
+    for (const response of parallel) assert.deepEqual(response, result);
+    assert.deepEqual(await query('lab', unknown), { simulated: true, available: false, data: null, version: 1 });
+    snapshots.push({ service: 'lab', key: automatic, result });
+    const distinct = new Set();
+    for (let i = 0; i < 12; i++) {
+      const key = newKey();
+      const profile = await query('lab', key);
+      assert.equal(profile.version, 1);
+      assert.equal(profile.available, true);
+      const code = profile.data.panel.code;
+      assert.deepEqual(profile.data, templates.find(row => row.code === code).payload);
+      assert.deepEqual(await query('lab', key), profile);
+      distinct.add(code);
+    }
+    assert.ok(distinct.size > 1);
+    const editableKey = newKey();
+    const original = await query('lab', editableKey);
+    const records = await api.request('GET', '/mock/v1/lab/records', 200);
+    const record = records.records.find(row => row.subjectKey === editableKey);
+    const edited = await api.request('PATCH', '/mock/v1/lab/records/' + record.id, 200, { available: true, data: payloads.lab });
+    assert.deepEqual(edited.data, { ...payloads.lab, panel: original.data.panel });
+    assert.deepEqual(await catalog(), templates);
+  });
+
+  await context.test('asigna Laboratorio disponible e Imágenes con ambos estados y valida acceso', async () => {
     for (const service of ['lab', 'img']) {
       await query(service, newKey(), 401, null);
       await query(service, newKey(), 403, 'token-ficticio-invalido');
       await query(service, '00000001', 400);
       const observed = new Set();
-      for (let index = 0; index < 48 && observed.size < 2; index++) {
+      for (let index = 0; index < 48 && observed.size < (service === 'lab' ? 1 : 2); index++) {
         const key = newKey();
         const result = await query(service, key);
         assert.equal(result.simulated, true);
@@ -288,7 +330,7 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
         observed.add(result.available);
         assert.deepEqual(await query(service, key), result);
       }
-      assert.deepEqual(observed, new Set([true, false]));
+      assert.deepEqual(observed, new Set(service === 'lab' ? [true] : [true, false]));
     }
   });
 
