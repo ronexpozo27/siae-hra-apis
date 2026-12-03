@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import type { Router } from 'express';
 import type { Pool } from 'pg';
 import { generateClinicalProfile, objectBody, parseProfile } from './clinical-profiles';
@@ -9,6 +10,18 @@ export function clinicalRouter(pool: Pool, service: MockService, token: string |
   const router = protectedMockRouter(token);
   const records = profileRecords(pool, service);
   router.param('id', validateMockId);
+
+  if (service === 'img') router.get('/assets/:name', (request, response, next) => {
+    const name = request.params.name;
+    if (!/^(organamnist|breastmnist|pneumoniamnist)-(00[1-9]|01[0-9]|02[0-5])\.png$/.test(name)) {
+      return error(response, 404, 'Imagen de referencia no encontrada.');
+    }
+    response.set('Cache-Control', 'private, no-store');
+    response.sendFile(name, { root: resolve(__dirname, '../data/images'), cacheControl: false }, failure => {
+      if (failure && !response.headersSent) return error(response, 404, 'Imagen de referencia no encontrada.');
+      if (failure) next(failure);
+    });
+  });
 
   router.post('/query', async (request, response) => {
     const body: unknown = request.body;

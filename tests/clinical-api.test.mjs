@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
@@ -30,6 +30,7 @@ async function startServer(env = {}) {
 
     return {
       stop,
+      origin: 'http://127.0.0.1:' + port,
       async request(method, path, status, body, authorization = token, additionalHeaders = {}) {
         const headers = { 'Content-Type': 'application/json', ...additionalHeaders };
         if (authorization) headers.Authorization = 'Bearer ' + authorization;
@@ -333,13 +334,59 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
     snapshots.push({ service: 'lab', key: automatic, result: upgraded });
   });
 
-  await context.test('asigna Laboratorio disponible e Imágenes con ambos estados y valida acceso', async () => {
+  await context.test('75 referencias MedMNIST+ verificadas, asignación concurrente y archivos privados', async () => {
+    const catalog = async () => (await pool.query('SELECT code, payload FROM siae_hra_apis.image_study_templates ORDER BY code')).rows;
+    const before = await catalog();
+    assert.equal(before.length, 75);
+    await pool.query(await readFile(new URL('../database/migrations/010_image_study_templates.sql', import.meta.url), 'utf8'));
+    assert.deepEqual(await catalog(), before);
+    assert.equal(new Set(before.map(row => row.payload.image.asset)).size, 75);
+    const manifest = JSON.parse(await readFile(new URL('../data/images/manifest.json', import.meta.url), 'utf8'));
+    assert.equal(manifest.length, 75);
+    for (const dataset of ['organamnist', 'breastmnist', 'pneumoniamnist']) {
+      assert.equal(manifest.filter(asset => asset.dataset === dataset).length, 25);
+    }
+    const hashes = new Map(manifest.map(asset => [asset.file, asset.sha256]));
+    assert.equal(new Set(hashes.values()).size, 75);
+    for (const row of before) {
+      const file = row.payload.image.asset;
+      const bytes = await readFile(new URL('../data/images/' + file, import.meta.url));
+      assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [128, 128]);
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), hashes.get(file));
+    }
+    const key = newKey();
+    const [first, ...parallel] = await Promise.all(Array.from({ length: 8 }, () => query('img', key)));
+    assert.ok(first.available);
+    assert.equal(first.version, 1);
+    for (const same of parallel) assert.deepEqual(same, first);
+    const assetPath = api.origin + '/mock/v1/img/assets/' + first.data.image.asset;
+    assert.equal((await fetch(assetPath)).status, 401);
+    const response = await fetch(assetPath, { headers: { Authorization: 'Bearer ' + token } });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'image/png');
+    assert.equal(createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex'), hashes.get(first.data.image.asset));
+    snapshots.push({ service: 'img', key, result: first });
+    for (const origin of ['automatic', 'manual', 'unknown']) {
+      const legacy = newKey();
+      await pool.query("INSERT INTO siae_hra_apis.mock_profiles(service,subject_key,available,payload,origin) VALUES ('img',$1,true,$2,$3)",
+        [legacy, payloads.img, origin]);
+      const profile = await query('img', legacy);
+      if (origin === 'automatic') {
+        assert.equal(profile.version, 2);
+        assert.ok(profile.data.image);
+        snapshots.push({ service: 'img', key: legacy, result: profile });
+      } else assert.deepEqual(profile.data, payloads.img);
+    }
+  });
+
+  await context.test('asigna perfiles disponibles de Laboratorio e Imágenes y valida acceso', async () => {
     for (const service of ['lab', 'img']) {
       await query(service, newKey(), 401, null);
       await query(service, newKey(), 403, 'token-ficticio-invalido');
       await query(service, '00000001', 400);
       const observed = new Set();
-      for (let index = 0; index < 48 && observed.size < (service === 'lab' ? 1 : 2); index++) {
+      for (let index = 0; index < 1; index++) {
         const key = newKey();
         const result = await query(service, key);
         assert.equal(result.simulated, true);
@@ -350,14 +397,15 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
           assert.match(result.data.results[0].result, /^Resultado ficticio /);
           assert.equal(result.data.results[0].status, 'disponible');
         } else {
-          assert.match(result.data.reports[0].report, /^Informe ficticio /);
+          assert.match(result.data.image.code, /^IMG-SIM-[0-9]{3}$/);
+          assert.equal(result.data.reports[0].report, 'Ejemplo académico sin interpretación diagnóstica');
           assert.match(result.data.reports[0].date, /^\d{4}-\d{2}-\d{2}$/);
         }
         if (!observed.has(result.available)) snapshots.push({ service, key, result });
         observed.add(result.available);
         assert.deepEqual(await query(service, key), result);
       }
-      assert.deepEqual(observed, new Set(service === 'lab' ? [true] : [true, false]));
+      assert.deepEqual(observed, new Set([true]));
     }
   });
 
