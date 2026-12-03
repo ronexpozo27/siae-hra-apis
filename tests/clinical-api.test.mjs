@@ -127,6 +127,36 @@ test('API-T003: historial clínico y seguros', { timeout: 60_000 }, async (conte
     assert.deepEqual(await catalog(), original);
   });
 
+  await context.test('recupera solo ausencias automáticas y conserva altas y bajas manuales', async () => {
+    const automatic = newKey();
+    const unknown = newKey();
+    await pool.query(`
+      INSERT INTO siae_hra_apis.mock_profiles (service, subject_key, available, origin)
+      VALUES ('hc', $1, false, 'automatic'), ('hc', $2, false, 'unknown')
+    `, [automatic, unknown]);
+    const manual = newKey();
+    const deleted = newKey();
+    const edited = newKey();
+    await api.request('POST', resource('hc'), 201, { subjectKey: manual, available: false });
+    const record = await api.request('POST', resource('hc'), 201, { subjectKey: deleted, available: true, data: hc });
+    await api.request('DELETE', resource('hc') + '/' + record.id, 200);
+    const existing = await api.request('POST', resource('hc'), 201, { subjectKey: edited, available: true, data: hc });
+    await api.request('PATCH', resource('hc') + '/' + existing.id, 200, { available: false });
+
+    const [result, ...parallel] = await Promise.all(Array.from({ length: 8 }, () => query('hc', automatic)));
+    assert.ok(result.available);
+    assert.match(result.data.summary.code, /^HC-SIM-\d{3}$/);
+    assert.equal(result.version, 2);
+    assert.deepEqual(Object.keys(result).sort(), ['available', 'data', 'simulated', 'version']);
+    for (const response of parallel) assert.deepEqual(response, result);
+    for (const [key, version] of [[unknown, 1], [manual, 1], [deleted, 2], [edited, 2]]) {
+      assert.deepEqual(await query('hc', key), { simulated: true, available: false, data: null, version });
+    }
+    await api.stop();
+    api = await startServer();
+    assert.deepEqual(await query('hc', automatic), result);
+  });
+
   await context.test('seguro conserva resultados disponibles y ausentes', async () => {
     const observed = new Set();
     for (let index = 0; index < 48 && observed.size < 2; index++) {

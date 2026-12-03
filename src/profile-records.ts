@@ -22,11 +22,11 @@ export function profileRecords(pool: Pool, service: MockService) {
     },
     async create(subjectKey: string, profile: Candidate) {
       const { rows } = await pool.query<RecordRow>(`
-        INSERT INTO ${table} AS current (service, subject_key, available, payload)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO ${table} AS current (service, subject_key, available, payload, origin)
+        VALUES ($1, $2, $3, $4, 'manual')
         ON CONFLICT (service, subject_key) DO UPDATE SET
           available = EXCLUDED.available, payload = EXCLUDED.payload,
-          version = current.version + 1, deleted_at = NULL
+          version = current.version + 1, deleted_at = NULL, origin = 'manual'
         WHERE current.deleted_at IS NOT NULL
           OR (NOT current.available AND EXCLUDED.available)
         RETURNING ${fields}
@@ -40,7 +40,7 @@ export function profileRecords(pool: Pool, service: MockService) {
             THEN jsonb_set(payload || $4::jsonb, '{summary,reviewCount}',
               to_jsonb(greatest((payload #>> '{summary,reviewCount}')::int, jsonb_array_length($4::jsonb -> 'attentions'))))
             ELSE $4::jsonb END,
-          version = version + 1
+          version = version + 1, origin = 'manual'
         WHERE service = $1 AND id = $2 AND deleted_at IS NULL
         RETURNING ${fields}
       `, [service, id, profile.available, profile.data]);
@@ -48,7 +48,7 @@ export function profileRecords(pool: Pool, service: MockService) {
     },
     async remove(id: string) {
       const { rows } = await pool.query<RecordRow>(`
-        UPDATE ${table} SET available = false, payload = NULL, version = version + 1, deleted_at = now()
+        UPDATE ${table} SET available = false, payload = NULL, version = version + 1, deleted_at = now(), origin = 'manual'
         WHERE service = $1 AND id = $2 AND deleted_at IS NULL
         RETURNING ${fields}
       `, [service, id]);
