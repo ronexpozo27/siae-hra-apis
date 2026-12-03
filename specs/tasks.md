@@ -13,6 +13,7 @@ Ejecutar una tarea por vez. Registrar evidencia y marcarla únicamente al cumpli
 - Evidencia: compilación y pruebas de integración correctas. Veinte consultas concurrentes desde dos pools generaron una sola fila y la misma respuesta. Se verificaron claves y servicios independientes, ausencia estable y perfiles idénticos tras reiniciar Express y PostgreSQL. Las migraciones repetidas conservaron sus registros y `GET /healthz` respondió HTTP 200 antes y después del reinicio.
 
 ## API-T003 — HC y seguros
+- Mejora local: los nuevos perfiles pueden generar Sanitas y conservan los siete tipos del catálogo solicitado. Los resultados previos, incluido Otra, se preservan. Compilación y 22 pruebas aprobadas, con persistencia verificada.
 - [x] Consultas y CRUD de datos sintéticos.
 - Aceptación: Disponibilidad coherente y estable.
 - Evidencia: compilación y 10 pruebas locales aprobadas, incluidas las regresiones de API-T002. Las consultas y el CRUD preservaron disponibilidad, datos y versión por servicio y sujeto. Se comprobaron las respuestas disponibles y ausentes después de reiniciar Express, la ausencia persistente al eliminar, los rechazos 400/401/403, la respuesta 503 ante fallo de PostgreSQL y `GET /healthz` público con HTTP 200.
