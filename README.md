@@ -78,7 +78,7 @@ estado a ausente, envía `{"available":false,"data":null}` en el PATCH.
 Un perfil disponible debe incluir sus datos completos. HC admite de 1 a 20
 atenciones con fecha `AAAA-MM-DD` y tipo `Evaluación simulada`,
 `Control simulado` o `Seguimiento simulado`. Seguros admite SIS, EsSalud,
-MAPFRE, Pacífico, Rímac, La Positiva u Otra.
+MAPFRE, Pacífico, Rímac, La Positiva y Sanitas en la generación nueva. Los perfiles existentes conservan su valor, incluido Otra.
 
 Los errores devuelven `simulated: true` y un mensaje `error`. Los códigos son
 `400` para entrada inválida, `401` sin autenticación, `403` con token incorrecto,

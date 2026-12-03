@@ -109,7 +109,7 @@ test('API-T003: historial clínico y seguros', { timeout: 60_000 }, async (conte
             assert.match(type, /simulad[ao]$/);
           }
         } else {
-          assert.ok(['SIS', 'EsSalud', 'MAPFRE', 'Pacífico', 'Rímac', 'La Positiva', 'Otra'].includes(first.data.insurer));
+          assert.ok(['SIS', 'EsSalud', 'MAPFRE', 'Pacífico', 'Rímac', 'La Positiva', 'Sanitas'].includes(first.data.insurer));
         }
       }
       assert.deepEqual(observed, new Set([true, false]));
@@ -126,9 +126,9 @@ test('API-T003: historial clínico y seguros', { timeout: 60_000 }, async (conte
       subjectKey: key, available: true, data: insurance,
     });
     const coveragePath = resource('insurance') + '/' + coverage.id;
-    const alternate = await api.request('PATCH', coveragePath, 200, { available: true, data: { insurer: 'Rímac' } });
+    const alternate = await api.request('PATCH', coveragePath, 200, { available: true, data: { insurer: 'Sanitas' } });
     assert.equal(alternate.version, coverage.version + 1);
-    assert.equal((await query('insurance', key)).data.insurer, 'Rímac');
+    assert.equal((await query('insurance', key)).data.insurer, 'Sanitas');
     const path = resource('hc') + '/' + created.id;
     assert.deepEqual(await api.request('GET', path, 200), created);
     await api.request('GET', resource('insurance') + '/' + created.id, 404);
@@ -157,7 +157,7 @@ test('API-T003: historial clínico y seguros', { timeout: 60_000 }, async (conte
     assert.deepEqual(await query('hc', availableHcKey), availableHc);
     assert.deepEqual(await query('insurance', otherKey), absentCoverage);
     assert.deepEqual(await query('insurance', key), {
-      simulated: true, available: true, data: { insurer: 'Rímac' }, version: alternate.version,
+      simulated: true, available: true, data: { insurer: 'Sanitas' }, version: alternate.version,
     });
     const restored = await api.request('POST', resource('hc'), 201, { subjectKey: key, available: true, data: hc });
     assert.equal(restored.id, created.id);

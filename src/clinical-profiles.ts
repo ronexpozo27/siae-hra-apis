@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 import type { Candidate, MockService } from './mock-profiles';
 
-const insurers = ['SIS', 'EsSalud', 'MAPFRE', 'Pacífico', 'Rímac', 'La Positiva', 'Otra'];
+const insurers = ['SIS', 'EsSalud', 'MAPFRE', 'Pacífico', 'Rímac', 'La Positiva', 'Sanitas'];
 const attentionTypes = ['Evaluación simulada', 'Control simulado', 'Seguimiento simulado'];
 const exams = ['Hemograma simulado', 'Panel simulado de laboratorio'];
 const studies = ['Radiografía simulada', 'Ecografía simulada'];
@@ -60,7 +60,7 @@ export function parseProfile(service: MockService, body: Record<string, unknown>
   if (available !== true || !objectBody(data) || Object.keys(data).length !== 1) return;
 
   if (service === 'insurance') {
-    if (typeof data.insurer !== 'string' || !insurers.includes(data.insurer)) return;
+    if (typeof data.insurer !== 'string' || (!insurers.includes(data.insurer) && data.insurer !== 'Otra')) return;
     return { available: true, data: { insurer: data.insurer } };
   }
 
