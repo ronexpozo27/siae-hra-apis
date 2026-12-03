@@ -36,6 +36,8 @@ que crean.
 
 ## Consultas y gestión de perfiles simulados
 
+La migración `006_clinical_history_templates.sql` crea 100 plantillas sintéticas (`HC-SIM-001` a `HC-SIM-100`). El seed puede repetirse. Cada `subjectKey` nuevo de `hc` recibe una copia aleatoria persistente en `mock_profiles`. Los perfiles previos, incluso ausencias y bajas lógicas, conservan su resultado. La respuesta mantiene `attentions` y añade `summary` para las nuevas asignaciones. Editar las revisiones afecta solo a la copia del sujeto.
+
 Usa `hc` para historial clínico, `insurance` para seguros, `lab` para laboratorio
 e `img` para imágenes en las rutas bajo
 `/mock/v1/{service}`. Envía `Authorization: Bearer <token-del-servicio>` y

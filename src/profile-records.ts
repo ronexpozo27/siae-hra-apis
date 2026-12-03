@@ -35,7 +35,12 @@ export function profileRecords(pool: Pool, service: MockService) {
     },
     async update(id: string, profile: Candidate) {
       const { rows } = await pool.query<RecordRow>(`
-        UPDATE ${table} SET available = $3, payload = $4, version = version + 1
+        UPDATE ${table} SET available = $3,
+          payload = CASE WHEN service = 'hc' AND $3 AND payload ? 'summary'
+            THEN jsonb_set(payload || $4::jsonb, '{summary,reviewCount}',
+              to_jsonb(greatest((payload #>> '{summary,reviewCount}')::int, jsonb_array_length($4::jsonb -> 'attentions'))))
+            ELSE $4::jsonb END,
+          version = version + 1
         WHERE service = $1 AND id = $2 AND deleted_at IS NULL
         RETURNING ${fields}
       `, [service, id, profile.available, profile.data]);

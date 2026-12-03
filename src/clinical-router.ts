@@ -15,7 +15,7 @@ export function clinicalRouter(pool: Pool, service: MockService, token: string |
     if (!objectBody(body) || Object.keys(body).length !== 1 || !validSubjectKey(body.subjectKey)) {
       return error(response, 400, 'subjectKey inválido.');
     }
-    const profile = await getOrCreateMockProfile(pool, service, body.subjectKey, () => generateClinicalProfile(service));
+    const profile = await getOrCreateMockProfile(pool, service, body.subjectKey, client => generateClinicalProfile(service, client));
     response.json(profile);
   });
 

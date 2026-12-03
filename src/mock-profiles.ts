@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 export type MockService = 'hc' | 'insurance' | 'lab' | 'img';
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -21,7 +21,7 @@ export async function getOrCreateMockProfile(
   pool: Pool,
   service: MockService,
   subjectKey: string,
-  generate: () => Candidate = generateCandidate,
+  generate: (client: PoolClient) => Candidate | Promise<Candidate> = generateCandidate,
 ): Promise<MockProfile> {
   if (!validSubjectKey(subjectKey)) {
     throw new TypeError('Se requiere un subjectKey HMAC-SHA256 en hexadecimal.');
@@ -45,7 +45,7 @@ export async function getOrCreateMockProfile(
     ]);
     let profile = (await client.query<ProfileRow>(select, key)).rows[0];
     if (!profile) {
-      const candidate = generate();
+      const candidate = await generate(client);
       await client.query(`
         INSERT INTO siae_hra_apis.mock_profiles (service, subject_key, available, payload)
         VALUES ($1, $2, $3, $4)

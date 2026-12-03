@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { test } from 'node:test';
@@ -91,29 +92,55 @@ test('API-T003: historial clínico y seguros', { timeout: 60_000 }, async (conte
     }
   });
 
-  await context.test('genera y conserva resultados disponibles y ausentes en cada servicio', async () => {
-    for (const service of ['hc', 'insurance']) {
-      const observed = new Set();
-      for (let index = 0; index < 48 && observed.size < 2; index++) {
-        const key = newKey();
-        const first = await query(service, key);
-        assert.equal(first.simulated, true);
-        assert.equal(first.version, 1);
-        assert.deepEqual(await query(service, key), first);
-        observed.add(first.available);
-        if (!first.available) assert.equal(first.data, null);
-        else if (service === 'hc') {
-          assert.ok(first.data.attentions.length >= 1);
-          for (const { date, type } of first.data.attentions) {
-            assert.ok(date < new Date().toISOString().slice(0, 10));
-            assert.match(type, /simulad[ao]$/);
-          }
-        } else {
-          assert.ok(['SIS', 'EsSalud', 'MAPFRE', 'Pacífico', 'Rímac', 'La Positiva', 'Sanitas'].includes(first.data.insurer));
-        }
-      }
-      assert.deepEqual(observed, new Set([true, false]));
+  await context.test('catálogo de 100 plantillas y seed idempotente; asignación concurrente y durable', async () => {
+    const catalog = async () => (await pool.query(
+      'SELECT code, payload FROM siae_hra_apis.clinical_history_templates ORDER BY code',
+    )).rows;
+    const original = await catalog();
+    assert.deepEqual(original.map(row => row.code), Array.from({ length: 100 }, (_, i) => 'HC-SIM-' + String(i + 1).padStart(3, '0')));
+    await pool.query(await readFile(new URL('../database/migrations/006_clinical_history_templates.sql', import.meta.url), 'utf8'));
+    assert.deepEqual(await catalog(), original);
+    const templates = new Map(original.map(row => [row.code, row.payload]));
+    const subjectKey = newKey();
+    const [first, ...same] = await Promise.all(Array.from({ length: 8 }, () => query('hc', subjectKey)));
+    assert.equal(first.available, true);
+    assert.equal(first.version, 1);
+    assert.deepEqual(first.data, templates.get(first.data.summary.code));
+    for (const profile of same) assert.deepEqual(profile, first);
+    const count = await pool.query("SELECT count(*)::int AS n FROM siae_hra_apis.mock_profiles WHERE service = 'hc' AND subject_key = $1", [subjectKey]);
+    assert.equal(count.rows[0].n, 1);
+    const distinct = new Set();
+    for (let i = 0; i < 12; i++) {
+      const profile = await query('hc', newKey());
+      assert.equal(profile.available, true);
+      assert.deepEqual(profile.data, templates.get(profile.data.summary.code));
+      distinct.add(profile.data.summary.code);
     }
+    assert.ok(distinct.size > 1);
+    await api.stop();
+    api = await startServer();
+    assert.deepEqual(await query('hc', subjectKey), first);
+    const { records } = await api.request('GET', resource('hc'), 200);
+    const record = records.find(row => row.subjectKey === subjectKey);
+    const edited = await api.request('PATCH', resource('hc') + '/' + record.id, 200, { available: true, data: hc });
+    assert.deepEqual(edited.data, { ...hc, summary: first.data.summary });
+    assert.deepEqual(await catalog(), original);
+  });
+
+  await context.test('seguro conserva resultados disponibles y ausentes', async () => {
+    const observed = new Set();
+    for (let index = 0; index < 48 && observed.size < 2; index++) {
+      const key = newKey();
+      const first = await query('insurance', key);
+      assert.equal(first.simulated, true);
+      assert.equal(first.version, 1);
+      assert.deepEqual(await query('insurance', key), first);
+      observed.add(first.available);
+      if (first.available) {
+        assert.ok(['SIS', 'EsSalud', 'MAPFRE', 'Pacífico', 'Rímac', 'La Positiva', 'Sanitas'].includes(first.data.insurer));
+      } else assert.equal(first.data, null);
+    }
+    assert.deepEqual(observed, new Set([true, false]));
   });
 
   await context.test('CRUD, independencia y ausencia persistente al eliminar', async () => {
