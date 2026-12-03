@@ -13,3 +13,4 @@ dist/
 # Archivos fuente MedMNIST+ locales y descargas parciales.
 /data/datasets/*.npz
 /data/datasets/*.part
+/data/datasets/*.zip

@@ -13,7 +13,7 @@ export function clinicalRouter(pool: Pool, service: MockService, token: string |
 
   if (service === 'img') router.get('/assets/:name', (request, response, next) => {
     const name = request.params.name;
-    if (!/^(organamnist|breastmnist|pneumoniamnist)-(00[1-9]|01[0-9]|02[0-5])\.png$/.test(name)) {
+    if (!/^(organamnist|breastmnist|pneumoniamnist|rm-sim)-(00[1-9]|01[0-9]|02[0-5])\.png$/.test(name)) {
       return error(response, 404, 'Imagen de referencia no encontrada.');
     }
     response.set('Cache-Control', 'private, no-store');

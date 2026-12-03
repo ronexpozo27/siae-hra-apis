@@ -20,7 +20,7 @@ Ejecutar una tarea por vez. Registrar evidencia y marcarla únicamente al cumpli
 - Evidencia: compilación y 10 pruebas locales aprobadas, incluidas las regresiones de API-T002. Las consultas y el CRUD preservaron disponibilidad, datos y versión por servicio y sujeto. Se comprobaron las respuestas disponibles y ausentes después de reiniciar Express, la ausencia persistente al eliminar, los rechazos 400/401/403, la respuesta 503 ante fallo de PostgreSQL y `GET /healthz` público con HTTP 200.
 
 ## API-T004 — Laboratorio e imágenes
-- Imágenes: 75 referencias académicas de MedMNIST+ con atribución CC BY 4.0, asignación persistente y descarga autenticada de PNG.
+- Imágenes: 100 referencias académicas de MedMNIST+ y Figshare, con 25 por modalidad con atribución CC BY 4.0, asignación persistente y descarga autenticada de PNG.
 - Laboratorio: 100 plantillas idempotentes, asignación persistente, recuperación de ausencias automáticas y conservación de cambios manuales. Se verificaron concurrencia y reinicios de Express y PostgreSQL.
 - [x] Consultas y CRUD sintéticos; recepción de órdenes.
 - Aceptación: Resultados estables y órdenes idempotentes.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { test } from 'node:test';
@@ -334,25 +334,39 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
     snapshots.push({ service: 'lab', key: automatic, result: upgraded });
   });
 
-  await context.test('75 referencias MedMNIST+ verificadas, asignación concurrente y archivos privados', async () => {
+  await context.test('100 referencias de cuatro modalidades, asignación concurrente y archivos privados', async () => {
     const catalog = async () => (await pool.query('SELECT code, payload FROM siae_hra_apis.image_study_templates ORDER BY code')).rows;
     const before = await catalog();
-    assert.equal(before.length, 75);
+    assert.equal(before.length, 100);
     await pool.query(await readFile(new URL('../database/migrations/010_image_study_templates.sql', import.meta.url), 'utf8'));
+    await pool.query(await readFile(new URL('../database/migrations/012_mri_study_templates.sql', import.meta.url), 'utf8'));
     assert.deepEqual(await catalog(), before);
-    assert.equal(new Set(before.map(row => row.payload.image.asset)).size, 75);
+    assert.equal(new Set(before.map(row => row.payload.image.asset)).size, 100);
+    assert.deepEqual(before.filter(row => row.code.startsWith('RM-SIM-')).map(row => row.code),
+      Array.from({ length: 25 }, (_, i) => 'RM-SIM-' + String(i + 1).padStart(3, '0')));
     const manifest = JSON.parse(await readFile(new URL('../data/images/manifest.json', import.meta.url), 'utf8'));
-    assert.equal(manifest.length, 75);
-    for (const dataset of ['organamnist', 'breastmnist', 'pneumoniamnist']) {
+    assert.equal(manifest.length, 100);
+    const files = (await readdir(new URL('../data/images/', import.meta.url))).filter(name => name.endsWith('.png')).sort();
+    assert.deepEqual(files, manifest.map(asset => asset.file).sort());
+    for (const dataset of ['organamnist', 'breastmnist', 'pneumoniamnist', 'figshare-brain-mri']) {
       assert.equal(manifest.filter(asset => asset.dataset === dataset).length, 25);
     }
     const hashes = new Map(manifest.map(asset => [asset.file, asset.sha256]));
-    assert.equal(new Set(hashes.values()).size, 75);
+    assert.equal(new Set(hashes.values()).size, 100);
     for (const row of before) {
       const file = row.payload.image.asset;
       const bytes = await readFile(new URL('../data/images/' + file, import.meta.url));
       assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
-      assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [128, 128]);
+      if (row.payload.image.dataset === 'figshare-brain-mri') {
+        assert.ok(bytes.readUInt32BE(16) > 0 && bytes.readUInt32BE(20) > 0);
+        for (let offset = 8; offset < bytes.length;) {
+          const size = bytes.readUInt32BE(offset);
+          assert.ok(['IHDR', 'IDAT', 'IEND'].includes(bytes.toString('ascii', offset + 4, offset + 8)));
+          offset += size + 12;
+        }
+        const info = manifest.find(asset => asset.file === file);
+        assert.deepEqual(Object.keys(info).sort(), ['dataset', 'file', 'sha256']);
+      } else assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [128, 128]);
       assert.equal(createHash('sha256').update(bytes).digest('hex'), hashes.get(file));
     }
     const key = newKey();
@@ -360,12 +374,22 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
     assert.ok(first.available);
     assert.equal(first.version, 1);
     for (const same of parallel) assert.deepEqual(same, first);
-    const assetPath = api.origin + '/mock/v1/img/assets/' + first.data.image.asset;
-    assert.equal((await fetch(assetPath)).status, 401);
-    const response = await fetch(assetPath, { headers: { Authorization: 'Bearer ' + token } });
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get('content-type'), 'image/png');
-    assert.equal(createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex'), hashes.get(first.data.image.asset));
+    const codes = new Set();
+    for (let i = 0; i < 12; i++) {
+      const profile = await query('img', newKey());
+      assert.ok(profile.available);
+      codes.add(profile.data.image.code);
+    }
+    assert.ok(codes.size > 1);
+    for (const dataset of ['organamnist', 'breastmnist', 'pneumoniamnist', 'figshare-brain-mri']) {
+      const { asset } = before.find(row => row.payload.image.dataset === dataset).payload.image;
+      const assetPath = api.origin + '/mock/v1/img/assets/' + asset;
+      assert.equal((await fetch(assetPath)).status, 401);
+      const response = await fetch(assetPath, { headers: { Authorization: 'Bearer ' + token } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-type'), 'image/png');
+      assert.equal(createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex'), hashes.get(asset));
+    }
     snapshots.push({ service: 'img', key, result: first });
     for (const origin of ['automatic', 'manual', 'unknown']) {
       const legacy = newKey();
@@ -397,7 +421,7 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
           assert.match(result.data.results[0].result, /^Resultado ficticio /);
           assert.equal(result.data.results[0].status, 'disponible');
         } else {
-          assert.match(result.data.image.code, /^IMG-SIM-[0-9]{3}$/);
+          assert.match(result.data.image.code, /^(IMG|RM)-SIM-[0-9]{3}$/);
           assert.equal(result.data.reports[0].report, 'Ejemplo académico sin interpretación diagnóstica');
           assert.match(result.data.reports[0].date, /^\d{4}-\d{2}-\d{2}$/);
         }

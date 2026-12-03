@@ -5,7 +5,7 @@ import type { Candidate, MockService } from './mock-profiles';
 const insurers = ['SIS', 'EsSalud', 'MAPFRE', 'Pacífico', 'Rímac', 'La Positiva', 'Sanitas'];
 const attentionTypes = ['Evaluación simulada', 'Control simulado', 'Seguimiento simulado'];
 const exams = ['Hemograma simulado', 'Panel simulado de laboratorio'];
-const studies = ['Radiografía simulada', 'Ecografía simulada', 'Tomografía simulada'];
+const studies = ['Radiografía simulada', 'Ecografía simulada', 'Tomografía simulada', 'Resonancia magnética simulada'];
 const labResults = ['Resultado ficticio A', 'Resultado ficticio B'];
 const imageReports = ['Informe ficticio A', 'Informe ficticio B', 'Ejemplo académico sin interpretación diagnóstica'];
 

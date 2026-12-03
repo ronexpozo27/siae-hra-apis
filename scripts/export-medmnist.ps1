@@ -15,7 +15,7 @@ $sha = [Security.Cryptography.SHA256]::Create()
 $blank = [Convert]::ToBase64String($sha.ComputeHash([byte[]]::new(16384)))
 $manifestPath = Join-Path $out 'manifest.json'
 $manifest = @()
-if ($Dataset.Count -lt $sets.Count -and (Test-Path -LiteralPath $manifestPath)) {
+if (Test-Path -LiteralPath $manifestPath) {
     $existing = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $manifestPath -Raw)
     $manifest = @($existing | Where-Object { $_.dataset -notin $Dataset })
 }
