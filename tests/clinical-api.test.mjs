@@ -273,7 +273,7 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
     for (const { code, payload } of templates) {
       assert.equal(payload.panel.code, code);
       assert.deepEqual(payload.panel.groups.map(group => [group.name, group.rows.length]),
-        [['Hemograma', 4], ['Bioquímica', 3], ['Perfil lipídico', 4], ['Coagulación', 2], ['Examen de orina', 5]]);
+        [['Hematología', 4], ['Bioquímica', 3], ['Perfil lipídico', 4], ['Coagulación', 2], ['Examen de orina', 5]]);
     }
     assert.ok(new Set(templates.map(row => row.payload.panel.groups[0].rows[0].result)).size > 1);
     const automatic = newKey();
@@ -304,6 +304,33 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
     const edited = await api.request('PATCH', '/mock/v1/lab/records/' + record.id, 200, { available: true, data: payloads.lab });
     assert.deepEqual(edited.data, { ...payloads.lab, panel: original.data.panel });
     assert.deepEqual(await catalog(), templates);
+  });
+
+  await context.test('migra el resultado antiguo automático sin tocar otros orígenes', async () => {
+    const automatic = newKey();
+    const manual = newKey();
+    const unknown = newKey();
+    const tombstone = newKey();
+    const panelKey = newKey();
+    const modern = await query('lab', panelKey);
+    for (const [key, origin] of [[automatic, 'automatic'], [manual, 'manual'], [unknown, 'unknown']]) {
+      await pool.query("INSERT INTO siae_hra_apis.mock_profiles (service, subject_key, available, payload, origin) VALUES ('lab', $1, true, $2, $3)", [key, payloads.lab, origin]);
+    }
+    await pool.query("INSERT INTO siae_hra_apis.mock_profiles (service, subject_key, available, origin, deleted_at, version) VALUES ('lab', $1, false, 'manual', now(), 2)", [tombstone]);
+    const migration = await readFile(new URL('../database/migrations/009_upgrade_legacy_lab_results.sql', import.meta.url), 'utf8');
+    await pool.query(migration);
+    const upgraded = await query('lab', automatic);
+    assert.equal(upgraded.version, 2);
+    assert.equal(upgraded.data.panel.groups[0].name, 'Hematología');
+    assert.equal(upgraded.data.panel.groups.flatMap(group => group.rows).length, 18);
+    await pool.query(migration);
+    assert.deepEqual(await query('lab', automatic), upgraded);
+    assert.deepEqual(await query('lab', panelKey), modern);
+    for (const key of [manual, unknown]) {
+      assert.deepEqual(await query('lab', key), { simulated: true, available: true, data: payloads.lab, version: 1 });
+    }
+    assert.deepEqual(await query('lab', tombstone), { simulated: true, available: false, data: null, version: 2 });
+    snapshots.push({ service: 'lab', key: automatic, result: upgraded });
   });
 
   await context.test('asigna Laboratorio disponible e Imágenes con ambos estados y valida acceso', async () => {

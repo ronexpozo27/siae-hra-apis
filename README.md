@@ -38,7 +38,7 @@ que crean.
 
 La migración `006_clinical_history_templates.sql` crea 100 plantillas sintéticas (`HC-SIM-001` a `HC-SIM-100`). El seed puede repetirse. Cada `subjectKey` nuevo de `hc` recibe una copia aleatoria persistente en `mock_profiles`. Los perfiles previos, incluso ausencias y bajas lógicas, conservan su resultado. La respuesta mantiene `attentions` y añade `summary` para las nuevas asignaciones. Editar las revisiones afecta solo a la copia del sujeto. La migración `007_mock_profile_origin.sql` añade procedencia. Las ausencias de generación automática identificables se recuperan al consultar el sujeto. Una ausencia histórica sin procedencia se conserva hasta confirmar su origen.
 
-La migración `008_lab_result_templates.sql` crea exactamente 100 perfiles `LAB-SIM-001` a `LAB-SIM-100`. Las nuevas claves reciben una copia aleatoria y persistente. La API conserva `results` y añade `panel` en los perfiles de catálogo. Solo se recuperan ausencias de procedencia automática comprobada; las manuales, las ambiguas y las bajas se conservan.
+La migración `008_lab_result_templates.sql` crea exactamente 100 perfiles `LAB-SIM-001` a `LAB-SIM-100`. Las nuevas claves reciben una copia aleatoria y persistente. La API conserva `results` y añade `panel` en los perfiles de catálogo. Solo se recuperan ausencias de procedencia automática comprobada; las manuales, las ambiguas y las bajas se conservan. La migración `009_upgrade_legacy_lab_results.sql` asigna un panel a los resultados antiguos de origen automático comprobado y conserva los desconocidos hasta que se confirme su conversión.
 
 Usa `hc` para historial clínico, `insurance` para seguros, `lab` para laboratorio
 e `img` para imágenes en las rutas bajo
