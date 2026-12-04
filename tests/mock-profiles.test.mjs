@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createDatabasePool } from '../dist/database.js';
 import { getOrCreateMockProfile } from '../dist/mock-profiles.js';
@@ -24,11 +24,13 @@ test('Perfiles simulados en PostgreSQL', async (context) => {
 
   await context.test('persiste el perfil aleatorio de la primera consulta y lo reutiliza', async () => {
     const key = newKey();
-    const first = await getOrCreateMockProfile(pool, 'hc', key);
+    const first = await getOrCreateMockProfile(pool, 'hc', key, () => ({
+      available: true, data: { reference: randomUUID() },
+    }));
     assert.equal(first.simulated, true);
     assert.equal(first.version, 1);
-    if (first.available) assert.match(first.data.reference, /^[0-9a-f-]{36}$/);
-    else assert.equal(first.data, null);
+    assert.equal(first.available, true);
+    assert.match(first.data.reference, /^[0-9a-f-]{36}$/);
 
     const stored = await pool.query(`
       SELECT available, payload AS data, version FROM siae_hra_apis.mock_profiles
