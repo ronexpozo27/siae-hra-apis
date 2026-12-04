@@ -216,3 +216,7 @@ $env:API_T005_RESTART_POSTGRES = '1'
 node --env-file-if-exists=.env --test --test-concurrency=1 tests/clinical-api.test.mjs
 Remove-Item Env:API_T005_RESTART_POSTGRES
 ```
+
+## Seguros simulados
+
+La migración `014_insurance_catalog.sql` registra diez planes activos y la entrada inactiva SEG-011 para un estado simulado independiente. La asignación usa los pesos del catálogo. Los registros conocidos reciben una referencia de plan sin cambiar el nombre previamente guardado. SIS, EsSalud u Otra sin equivalencia concreta se conservan. El catálogo activo está en `GET /mock/v1/insurance/catalog`.

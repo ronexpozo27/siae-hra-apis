@@ -13,6 +13,7 @@ Ejecutar una tarea por vez. Registrar evidencia y marcarla únicamente al cumpli
 - Evidencia: compilación y pruebas de integración correctas. Veinte consultas concurrentes desde dos pools generaron una sola fila y la misma respuesta. Se verificaron claves y servicios independientes, ausencia estable y perfiles idénticos tras reiniciar Express y PostgreSQL. Las migraciones repetidas conservaron sus registros y `GET /healthz` respondió HTTP 200 antes y después del reinicio.
 
 ## API-T003 — HC y seguros
+- La migración `014_insurance_catalog.sql` registra diez planes activos y la entrada inactiva SEG-011 para un estado simulado independiente. La asignación usa los pesos del catálogo. Los registros conocidos reciben una referencia de plan sin cambiar el nombre previamente guardado. SIS, EsSalud u Otra sin equivalencia concreta se conservan. El catálogo activo está en `GET /mock/v1/insurance/catalog`.
 - Mejora local de HC: 100 plantillas sintéticas, asignación aleatoria persistente para claves nuevas y conservación de perfiles previos. Seed idempotente, asignación concurrente y reinicios verificados. Recuperación de ausencias de origen automático con conservación de bajas y ausencias manuales (24 pruebas).
 - Mejora local: los nuevos perfiles pueden generar Sanitas y conservan los siete tipos del catálogo solicitado. Los resultados previos, incluido Otra, se preservan. Compilación y 22 pruebas aprobadas, con persistencia verificada.
 - [x] Consultas y CRUD de datos sintéticos.

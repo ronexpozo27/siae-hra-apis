@@ -158,20 +158,46 @@ test('API-T003: historial clínico y seguros', { timeout: 60_000 }, async (conte
     assert.deepEqual(await query('hc', automatic), result);
   });
 
-  await context.test('seguro conserva resultados disponibles y ausentes', async () => {
+  await context.test('catálogo idempotente, asignación ponderada persistente y cambios manuales', async () => {
+    const legacy = newKey();
+    const preserved = newKey();
+    await api.request('POST', resource('insurance'), 201, { subjectKey: legacy, available: true, data: { insurer: 'SIS' } });
+    await api.request('POST', resource('insurance'), 201, { subjectKey: preserved, available: true, data: { insurer: 'Sanitas' } });
+    const seed = await readFile(new URL('../database/migrations/014_insurance_catalog.sql', import.meta.url), 'utf8');
+    const catalog = await api.request('GET', '/mock/v1/insurance/catalog', 200);
+    assert.equal(catalog.plans.length, 10);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM siae_hra_apis.insurance_catalog')).rows[0].n, 11);
+    const { rows } = await pool.query('SELECT weight FROM siae_hra_apis.insurance_catalog ORDER BY code');
+    assert.deepEqual(rows.map(row => row.weight), [35,20,15,3,4,4,3,2,2,2,10]);
+    await pool.query(seed);
+    await pool.query(seed);
+    assert.deepEqual(await api.request('GET', '/mock/v1/insurance/catalog', 200), catalog);
+    assert.deepEqual((await query('insurance', legacy)).data, { insurer: 'SIS' });
+    assert.equal((await query('insurance', preserved)).data.plan.code, 'SEG-009');
+    const key = newKey();
+    const [first, ...parallel] = await Promise.all(Array.from({ length: 8 }, () => query('insurance', key)));
+    for (const repeated of parallel) assert.deepEqual(repeated, first);
     const observed = new Set();
-    for (let index = 0; index < 48 && observed.size < 2; index++) {
-      const key = newKey();
-      const first = await query('insurance', key);
-      assert.equal(first.simulated, true);
-      assert.equal(first.version, 1);
-      assert.deepEqual(await query('insurance', key), first);
-      observed.add(first.available);
-      if (first.available) {
-        assert.ok(['SIS', 'EsSalud', 'MAPFRE', 'Pacífico', 'Rímac', 'La Positiva', 'Sanitas'].includes(first.data.insurer));
-      } else assert.equal(first.data, null);
+    for (let i = 0; i < 160 && !(observed.size > 2 && observed.has('uninsured')); i++) {
+      const profile = await query('insurance', newKey());
+      assert.equal(profile.available, true);
+      if (profile.data.uninsured) observed.add('uninsured');
+      else {
+        assert.ok(catalog.plans.some(plan => plan.code === profile.data.plan.code));
+        observed.add(profile.data.plan.code);
+      }
     }
-    assert.deepEqual(observed, new Set([true, false]));
+    assert.ok(observed.has('uninsured') && observed.size > 2);
+    const target = newKey();
+    const record = await api.request('POST', resource('insurance'), 201, { subjectKey: target, available: true, data: { code: 'SEG-001' } });
+    assert.equal((await query('insurance', target)).data.plan.code, 'SEG-001');
+    await api.request('PATCH', resource('insurance') + '/' + record.id, 200, { available: true, data: { code: 'SEG-011' } });
+    assert.deepEqual((await query('insurance', target)).data, { insurer: 'Sin seguro', uninsured: true });
+    await api.request('PATCH', resource('insurance') + '/' + record.id, 400, { available: true, data: { code: 'SEG-012' } });
+    await api.stop();
+    api = await startServer();
+    assert.deepEqual(await query('insurance', key), first);
+    assert.deepEqual((await query('insurance', target)).data, { insurer: 'Sin seguro', uninsured: true });
   });
 
   await context.test('CRUD, independencia y ausencia persistente al eliminar', async () => {

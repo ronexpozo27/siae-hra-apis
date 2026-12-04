@@ -1,5 +1,5 @@
-import { randomInt } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import { generateInsurance } from './insurance-catalog';
 import type { Candidate, MockService } from './mock-profiles';
 
 const insurers = ['SIS', 'EsSalud', 'MAPFRE', 'Pacífico', 'Rímac', 'La Positiva', 'Sanitas'];
@@ -12,10 +12,7 @@ const imageReports = ['Informe ficticio A', 'Informe ficticio B', 'Ejemplo acad�
 const templates = { hc: 'clinical_history_templates', lab: 'lab_result_templates', img: 'image_study_templates' } as const;
 
 export async function generateClinicalProfile(service: MockService, client: PoolClient): Promise<Candidate> {
-  if (service === 'insurance') {
-    if (randomInt(2) === 0) return { available: false, data: null };
-    return { available: true, data: { insurer: insurers[randomInt(insurers.length)] } };
-  }
+  if (service === 'insurance') return generateInsurance(client);
   const { rows: [template] } = await client.query<{ payload: Extract<Candidate, { available: true }>['data'] }>(
     'SELECT payload FROM siae_hra_apis.' + templates[service] + ' ORDER BY random() LIMIT 1',
   );

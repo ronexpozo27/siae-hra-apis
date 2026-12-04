@@ -5,12 +5,25 @@ import { generateClinicalProfile, objectBody, parseProfile } from './clinical-pr
 import { handleMockError, mockError as error, protectedMockRouter, validateMockId } from './mock-http';
 import { getOrCreateMockProfile, validSubjectKey, type MockService } from './mock-profiles';
 import { isModality, queryImages, readModalities } from './image-profiles';
+import { insuranceByCode, insuranceCatalog } from './insurance-catalog';
 import { profileRecords } from './profile-records';
 
 export function clinicalRouter(pool: Pool, service: MockService, token: string | undefined): Router {
   const router = protectedMockRouter(token);
   const records = profileRecords(pool, service);
   router.param('id', validateMockId);
+
+  if (service === 'insurance') router.get('/catalog', async (_request, response) => {
+    response.json({ simulated: true, plans: await insuranceCatalog(pool) });
+  });
+
+  function writeProfile(body: Record<string, unknown>) {
+    if (service === 'insurance' && body.available === true && objectBody(body.data)
+      && Object.keys(body.data).length === 1 && Object.hasOwn(body.data, 'code')) {
+      return insuranceByCode(pool, body.data.code);
+    }
+    return parseProfile(service, body);
+  }
 
   if (service === 'img') router.get('/assets/:name', (request, response, next) => {
     const name = request.params.name;
@@ -52,7 +65,7 @@ export function clinicalRouter(pool: Pool, service: MockService, token: string |
       || Object.keys(body).some(key => !['subjectKey', 'available', 'data', ...(service === 'img' ? ['modality'] : [])].includes(key))) {
       return error(response, 400, 'Registro inválido.');
     }
-    const profile = parseProfile(service, body);
+    const profile = await writeProfile(body);
     if (!profile) return error(response, 400, 'Datos simulados inválidos.');
     const modality = body.modality;
     if (modality !== undefined && !isModality(modality)) return error(response, 400, 'Modalidad inválida.');
@@ -72,7 +85,7 @@ export function clinicalRouter(pool: Pool, service: MockService, token: string |
     if (!objectBody(body) || Object.keys(body).some(key => !['available', 'data'].includes(key))) {
       return error(response, 400, 'Registro inválido.');
     }
-    const profile = parseProfile(service, body);
+    const profile = await writeProfile(body);
     if (!profile) return error(response, 400, 'Datos simulados inválidos.');
     const record = await records.update(request.params.id, profile);
     if (!record) return error(response, 404, 'Registro no encontrado.');
