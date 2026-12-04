@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import { generateClinicalProfile, objectBody, parseProfile } from './clinical-profiles';
 import { handleMockError, mockError as error, protectedMockRouter, validateMockId } from './mock-http';
 import { getOrCreateMockProfile, validSubjectKey, type MockService } from './mock-profiles';
+import { isModality, queryImages, readModalities } from './image-profiles';
 import { profileRecords } from './profile-records';
 
 export function clinicalRouter(pool: Pool, service: MockService, token: string | undefined): Router {
@@ -25,6 +26,15 @@ export function clinicalRouter(pool: Pool, service: MockService, token: string |
 
   router.post('/query', async (request, response) => {
     const body: unknown = request.body;
+    if (service === 'img') {
+      if (!objectBody(body) || Object.keys(body).length !== 2 || !validSubjectKey(body.subjectKey)) {
+        return error(response, 400, 'Se requieren subjectKey y modalidades.');
+      }
+      const requested = readModalities(body.modalities);
+      if (!requested) return error(response, 400, 'Selecciona modalidades válidas sin repetir.');
+      response.json({ simulated: true, results: await queryImages(pool, body.subjectKey, requested) });
+      return;
+    }
     if (!objectBody(body) || Object.keys(body).length !== 1 || !validSubjectKey(body.subjectKey)) {
       return error(response, 400, 'subjectKey inválido.');
     }
@@ -39,12 +49,14 @@ export function clinicalRouter(pool: Pool, service: MockService, token: string |
   router.post('/records', async (request, response) => {
     const body: unknown = request.body;
     if (!objectBody(body) || !validSubjectKey(body.subjectKey)
-      || Object.keys(body).some(key => !['subjectKey', 'available', 'data'].includes(key))) {
+      || Object.keys(body).some(key => !['subjectKey', 'available', 'data', ...(service === 'img' ? ['modality'] : [])].includes(key))) {
       return error(response, 400, 'Registro inválido.');
     }
     const profile = parseProfile(service, body);
     if (!profile) return error(response, 400, 'Datos simulados inválidos.');
-    const record = await records.create(body.subjectKey, profile);
+    const modality = body.modality;
+    if (modality !== undefined && !isModality(modality)) return error(response, 400, 'Modalidad inválida.');
+    const record = await records.create(body.subjectKey, profile, modality);
     if (!record) return error(response, 409, 'El perfil ya existe.');
     response.status(201).json({ simulated: true, ...record });
   });

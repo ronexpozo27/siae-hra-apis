@@ -36,10 +36,9 @@ export async function getOrCreateMockProfile(
   const key = [service, subjectKey];
   const select = `
     SELECT available, payload AS data, version,
-      ((service IN ('hc', 'lab', 'img') AND NOT available
-        OR service = 'img' AND available AND version = 1 AND NOT (payload ? 'image')) AND origin = 'automatic' AND deleted_at IS NULL) AS recoverable
+      (service IN ('hc', 'lab') AND NOT available AND origin = 'automatic' AND deleted_at IS NULL) AS recoverable
     FROM siae_hra_apis.mock_profiles
-    WHERE service = $1 AND subject_key = $2
+    WHERE service = $1 AND subject_key = $2 AND modality = ''
   `;
   const existing = (await pool.query<StoredProfile>(select, key)).rows[0];
   if (existing && !existing.recoverable) return publicProfile(existing);
@@ -58,7 +57,7 @@ export async function getOrCreateMockProfile(
         await client.query(`
           UPDATE siae_hra_apis.mock_profiles
           SET available = true, payload = $3, version = version + 1
-          WHERE service = $1 AND subject_key = $2
+          WHERE service = $1 AND subject_key = $2 AND modality = ''
         `, [...key, candidate.data]);
         profile = { ...candidate, version: profile.version + 1, recoverable: false };
       }
@@ -68,7 +67,7 @@ export async function getOrCreateMockProfile(
       await client.query(`
         INSERT INTO siae_hra_apis.mock_profiles (service, subject_key, available, payload, origin)
         VALUES ($1, $2, $3, $4, 'automatic')
-        ON CONFLICT (service, subject_key) DO NOTHING
+        ON CONFLICT (service, subject_key, modality) DO NOTHING
       `, [...key, candidate.available, candidate.data]);
       profile = (await client.query<StoredProfile>(select, key)).rows[0];
       if (!profile) throw new Error('No se pudo recuperar el perfil simulado persistido.');

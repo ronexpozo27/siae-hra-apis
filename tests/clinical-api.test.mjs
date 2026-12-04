@@ -259,8 +259,15 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
   });
 
   api = await startServer();
-  const query = (service, subjectKey, status = 200, auth) =>
-    api.request('POST', `/mock/v1/${service}/query`, status, { subjectKey }, auth);
+  const query = async (service, subjectKey, status = 200, auth) => {
+    const response = await api.request('POST', '/mock/v1/' + service + '/query', status,
+      service === 'img' ? { subjectKey, modalities: ['rx'] } : { subjectKey }, auth);
+    if (service !== 'img' || status !== 200) return response;
+    const { modality, ...profile } = response.results[0];
+    assert.equal(modality, 'rx');
+    return profile;
+  };
+  const images = (subjectKey, modalities, status = 200) => api.request('POST', '/mock/v1/img/query', status, { subjectKey, modalities });
   const order = (body, key, status, auth) =>
     api.request('POST', '/mock/v1/orders', status, body, auth, key ? { 'Idempotency-Key': key } : {});
   const snapshots = [];
@@ -370,7 +377,18 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
       assert.equal(createHash('sha256').update(bytes).digest('hex'), hashes.get(file));
     }
     const key = newKey();
+    await api.request('POST', '/mock/v1/img/query', 400, { subjectKey: key });
+    for (const invalid of [[], ['invalid'], ['rx', 'rx']]) await images(key, invalid, 400);
     const [first, ...parallel] = await Promise.all(Array.from({ length: 8 }, () => query('img', key)));
+    const modalities = ['tac', 'eco', 'rx', 'rm'];
+    const expectedDatasets = ['organamnist', 'breastmnist', 'pneumoniamnist', 'figshare-brain-mri'];
+    const all = await images(key, modalities);
+    for (const requested of [...modalities.map(type => [type]), ['rm', 'rx'], ['eco', 'tac', 'rm'], modalities]) {
+      const result = await images(key, requested);
+      assert.deepEqual(result.results, requested.map(type => all.results.find(item => item.modality === type)));
+    }
+    assert.deepEqual(all.results.map(item => item.data.image.dataset), expectedDatasets);
+    assert.equal(all.results[2].data.image.code, first.data.image.code);
     assert.ok(first.available);
     assert.equal(first.version, 1);
     for (const same of parallel) assert.deepEqual(same, first);
@@ -393,14 +411,14 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
     snapshots.push({ service: 'img', key, result: first });
     for (const origin of ['automatic', 'manual', 'unknown']) {
       const legacy = newKey();
-      await pool.query("INSERT INTO siae_hra_apis.mock_profiles(service,subject_key,available,payload,origin) VALUES ('img',$1,true,$2,$3)",
+      await pool.query("INSERT INTO siae_hra_apis.mock_profiles(service,subject_key,available,payload,origin,modality) VALUES ('img',$1,true,$2,$3,'rx')",
         [legacy, payloads.img, origin]);
       const profile = await query('img', legacy);
       if (origin === 'automatic') {
         assert.equal(profile.version, 2);
         assert.ok(profile.data.image);
         snapshots.push({ service: 'img', key: legacy, result: profile });
-      } else assert.deepEqual(profile.data, payloads.img);
+      } else assert.deepEqual(profile.data.reports, payloads.img.reports);
     }
   });
 
@@ -598,12 +616,14 @@ test('API-T005: órdenes y solicitudes de farmacia y banco de sangre', { timeout
       img: { reports: [{ date: '2025-05-12', study: 'Radiografía simulada', report: 'Informe ficticio A' }] },
     };
     const snapshots = [];
+    const lookup = (service, key) => post(service + '/query', service === 'img'
+      ? { subjectKey: key, modalities: ['rx', 'tac', 'eco', 'rm'] } : { subjectKey: key }, 200);
     for (const [service, data] of Object.entries(fixtures)) {
       await post(service + '/records', { subjectKey, available: true, data }, 201);
       await post(service + '/records', { subjectKey: otherKey, available: false }, 201);
       for (const key of keys) {
-        const profile = await post(service + '/query', { subjectKey: key }, 200);
-        assert.equal(profile.available, key === subjectKey);
+        const profile = await lookup(service, key);
+        assert.equal(service === 'img' ? profile.results.every(item => item.available) : profile.available, key === subjectKey);
         snapshots.push({ service, key, profile });
       }
     }
@@ -617,7 +637,7 @@ test('API-T005: órdenes y solicitudes de farmacia y banco de sangre', { timeout
     api = await startServer();
     assert.deepEqual(await api.request('GET', '/healthz', 200, undefined, null), { status: 'ok' });
     for (const { service, key, profile } of snapshots) {
-      assert.deepEqual(await post(service + '/query', { subjectKey: key }, 200), profile);
+      assert.deepEqual(await lookup(service, key), profile);
     }
     for (const [destination, order] of orders) {
       const path = '/mock/v1/orders/' + order.id;
