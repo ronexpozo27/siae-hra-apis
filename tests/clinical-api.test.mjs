@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
@@ -29,6 +30,7 @@ async function startServer(env = {}) {
 
     return {
       stop,
+      origin: 'http://127.0.0.1:' + port,
       async request(method, path, status, body, authorization = token, additionalHeaders = {}) {
         const headers = { 'Content-Type': 'application/json', ...additionalHeaders };
         if (authorization) headers.Authorization = 'Bearer ' + authorization;
@@ -91,29 +93,111 @@ test('API-T003: historial clínico y seguros', { timeout: 60_000 }, async (conte
     }
   });
 
-  await context.test('genera y conserva resultados disponibles y ausentes en cada servicio', async () => {
-    for (const service of ['hc', 'insurance']) {
-      const observed = new Set();
-      for (let index = 0; index < 48 && observed.size < 2; index++) {
-        const key = newKey();
-        const first = await query(service, key);
-        assert.equal(first.simulated, true);
-        assert.equal(first.version, 1);
-        assert.deepEqual(await query(service, key), first);
-        observed.add(first.available);
-        if (!first.available) assert.equal(first.data, null);
-        else if (service === 'hc') {
-          assert.ok(first.data.attentions.length >= 1);
-          for (const { date, type } of first.data.attentions) {
-            assert.ok(date < new Date().toISOString().slice(0, 10));
-            assert.match(type, /simulad[ao]$/);
-          }
-        } else {
-          assert.ok(['SIS', 'EsSalud', 'MAPFRE', 'Pacífico', 'Rímac', 'La Positiva', 'Sanitas'].includes(first.data.insurer));
-        }
-      }
-      assert.deepEqual(observed, new Set([true, false]));
+  await context.test('catálogo de 100 plantillas y seed idempotente; asignación concurrente y durable', async () => {
+    const catalog = async () => (await pool.query(
+      'SELECT code, payload FROM siae_hra_apis.clinical_history_templates ORDER BY code',
+    )).rows;
+    const original = await catalog();
+    assert.deepEqual(original.map(row => row.code), Array.from({ length: 100 }, (_, i) => 'HC-SIM-' + String(i + 1).padStart(3, '0')));
+    await pool.query(await readFile(new URL('../database/migrations/006_clinical_history_templates.sql', import.meta.url), 'utf8'));
+    assert.deepEqual(await catalog(), original);
+    const templates = new Map(original.map(row => [row.code, row.payload]));
+    const subjectKey = newKey();
+    const [first, ...same] = await Promise.all(Array.from({ length: 8 }, () => query('hc', subjectKey)));
+    assert.equal(first.available, true);
+    assert.equal(first.version, 1);
+    assert.deepEqual(first.data, templates.get(first.data.summary.code));
+    for (const profile of same) assert.deepEqual(profile, first);
+    const count = await pool.query("SELECT count(*)::int AS n FROM siae_hra_apis.mock_profiles WHERE service = 'hc' AND subject_key = $1", [subjectKey]);
+    assert.equal(count.rows[0].n, 1);
+    const distinct = new Set();
+    for (let i = 0; i < 12; i++) {
+      const profile = await query('hc', newKey());
+      assert.equal(profile.available, true);
+      assert.deepEqual(profile.data, templates.get(profile.data.summary.code));
+      distinct.add(profile.data.summary.code);
     }
+    assert.ok(distinct.size > 1);
+    await api.stop();
+    api = await startServer();
+    assert.deepEqual(await query('hc', subjectKey), first);
+    const { records } = await api.request('GET', resource('hc'), 200);
+    const record = records.find(row => row.subjectKey === subjectKey);
+    const edited = await api.request('PATCH', resource('hc') + '/' + record.id, 200, { available: true, data: hc });
+    assert.deepEqual(edited.data, { ...hc, summary: first.data.summary });
+    assert.deepEqual(await catalog(), original);
+  });
+
+  await context.test('recupera solo ausencias automáticas y conserva altas y bajas manuales', async () => {
+    const automatic = newKey();
+    const unknown = newKey();
+    await pool.query(`
+      INSERT INTO siae_hra_apis.mock_profiles (service, subject_key, available, origin)
+      VALUES ('hc', $1, false, 'automatic'), ('hc', $2, false, 'unknown')
+    `, [automatic, unknown]);
+    const manual = newKey();
+    const deleted = newKey();
+    const edited = newKey();
+    await api.request('POST', resource('hc'), 201, { subjectKey: manual, available: false });
+    const record = await api.request('POST', resource('hc'), 201, { subjectKey: deleted, available: true, data: hc });
+    await api.request('DELETE', resource('hc') + '/' + record.id, 200);
+    const existing = await api.request('POST', resource('hc'), 201, { subjectKey: edited, available: true, data: hc });
+    await api.request('PATCH', resource('hc') + '/' + existing.id, 200, { available: false });
+
+    const [result, ...parallel] = await Promise.all(Array.from({ length: 8 }, () => query('hc', automatic)));
+    assert.ok(result.available);
+    assert.match(result.data.summary.code, /^HC-SIM-\d{3}$/);
+    assert.equal(result.version, 2);
+    assert.deepEqual(Object.keys(result).sort(), ['available', 'data', 'simulated', 'version']);
+    for (const response of parallel) assert.deepEqual(response, result);
+    for (const [key, version] of [[unknown, 1], [manual, 1], [deleted, 2], [edited, 2]]) {
+      assert.deepEqual(await query('hc', key), { simulated: true, available: false, data: null, version });
+    }
+    await api.stop();
+    api = await startServer();
+    assert.deepEqual(await query('hc', automatic), result);
+  });
+
+  await context.test('catálogo idempotente, asignación ponderada persistente y cambios manuales', async () => {
+    const legacy = newKey();
+    const preserved = newKey();
+    await api.request('POST', resource('insurance'), 201, { subjectKey: legacy, available: true, data: { insurer: 'SIS' } });
+    await api.request('POST', resource('insurance'), 201, { subjectKey: preserved, available: true, data: { insurer: 'Sanitas' } });
+    const seed = await readFile(new URL('../database/migrations/014_insurance_catalog.sql', import.meta.url), 'utf8');
+    const catalog = await api.request('GET', '/mock/v1/insurance/catalog', 200);
+    assert.equal(catalog.plans.length, 10);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM siae_hra_apis.insurance_catalog')).rows[0].n, 11);
+    const { rows } = await pool.query('SELECT weight FROM siae_hra_apis.insurance_catalog ORDER BY code');
+    assert.deepEqual(rows.map(row => row.weight), [35,20,15,3,4,4,3,2,2,2,10]);
+    await pool.query(seed);
+    await pool.query(seed);
+    assert.deepEqual(await api.request('GET', '/mock/v1/insurance/catalog', 200), catalog);
+    assert.deepEqual((await query('insurance', legacy)).data, { insurer: 'SIS' });
+    assert.equal((await query('insurance', preserved)).data.plan.code, 'SEG-009');
+    const key = newKey();
+    const [first, ...parallel] = await Promise.all(Array.from({ length: 8 }, () => query('insurance', key)));
+    for (const repeated of parallel) assert.deepEqual(repeated, first);
+    const observed = new Set();
+    for (let i = 0; i < 160 && !(observed.size > 2 && observed.has('uninsured')); i++) {
+      const profile = await query('insurance', newKey());
+      assert.equal(profile.available, true);
+      if (profile.data.uninsured) observed.add('uninsured');
+      else {
+        assert.ok(catalog.plans.some(plan => plan.code === profile.data.plan.code));
+        observed.add(profile.data.plan.code);
+      }
+    }
+    assert.ok(observed.has('uninsured') && observed.size > 2);
+    const target = newKey();
+    const record = await api.request('POST', resource('insurance'), 201, { subjectKey: target, available: true, data: { code: 'SEG-001' } });
+    assert.equal((await query('insurance', target)).data.plan.code, 'SEG-001');
+    await api.request('PATCH', resource('insurance') + '/' + record.id, 200, { available: true, data: { code: 'SEG-011' } });
+    assert.deepEqual((await query('insurance', target)).data, { insurer: 'Sin seguro', uninsured: true });
+    await api.request('PATCH', resource('insurance') + '/' + record.id, 400, { available: true, data: { code: 'SEG-012' } });
+    await api.stop();
+    api = await startServer();
+    assert.deepEqual(await query('insurance', key), first);
+    assert.deepEqual((await query('insurance', target)).data, { insurer: 'Sin seguro', uninsured: true });
   });
 
   await context.test('CRUD, independencia y ausencia persistente al eliminar', async () => {
@@ -201,19 +285,176 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
   });
 
   api = await startServer();
-  const query = (service, subjectKey, status = 200, auth) =>
-    api.request('POST', `/mock/v1/${service}/query`, status, { subjectKey }, auth);
+  const query = async (service, subjectKey, status = 200, auth) => {
+    const response = await api.request('POST', '/mock/v1/' + service + '/query', status,
+      service === 'img' ? { subjectKey, modalities: ['rx'] } : { subjectKey }, auth);
+    if (service !== 'img' || status !== 200) return response;
+    const { modality, ...profile } = response.results[0];
+    assert.equal(modality, 'rx');
+    return profile;
+  };
+  const images = (subjectKey, modalities, status = 200) => api.request('POST', '/mock/v1/img/query', status, { subjectKey, modalities });
   const order = (body, key, status, auth) =>
     api.request('POST', '/mock/v1/orders', status, body, auth, key ? { 'Idempotency-Key': key } : {});
   const snapshots = [];
 
-  await context.test('genera ambos estados, mantiene los resultados y valida el acceso', async () => {
+  await context.test('catálogo LAB, seed idempotente y recuperación concurrente', async () => {
+    const catalog = async () => (await pool.query('SELECT code, payload FROM siae_hra_apis.lab_result_templates ORDER BY code')).rows;
+    const templates = await catalog();
+    assert.deepEqual(templates.map(row => row.code), Array.from({ length: 100 }, (_, i) => 'LAB-SIM-' + String(i + 1).padStart(3, '0')));
+    await pool.query(await readFile(new URL('../database/migrations/008_lab_result_templates.sql', import.meta.url), 'utf8'));
+    assert.deepEqual(await catalog(), templates);
+    for (const { code, payload } of templates) {
+      assert.equal(payload.panel.code, code);
+      assert.deepEqual(payload.panel.groups.map(group => [group.name, group.rows.length]),
+        [['Hematología', 4], ['Bioquímica', 3], ['Perfil lipídico', 4], ['Coagulación', 2], ['Examen de orina', 5]]);
+    }
+    assert.ok(new Set(templates.map(row => row.payload.panel.groups[0].rows[0].result)).size > 1);
+    const automatic = newKey();
+    const unknown = newKey();
+    await pool.query("INSERT INTO siae_hra_apis.mock_profiles (service, subject_key, available, origin) VALUES ('lab', $1, false, 'automatic'), ('lab', $2, false, 'unknown')", [automatic, unknown]);
+    const [result, ...parallel] = await Promise.all(Array.from({ length: 8 }, () => query('lab', automatic)));
+    assert.equal(result.version, 2);
+    assert.ok(result.available);
+    for (const response of parallel) assert.deepEqual(response, result);
+    assert.deepEqual(await query('lab', unknown), { simulated: true, available: false, data: null, version: 1 });
+    snapshots.push({ service: 'lab', key: automatic, result });
+    const distinct = new Set();
+    for (let i = 0; i < 12; i++) {
+      const key = newKey();
+      const profile = await query('lab', key);
+      assert.equal(profile.version, 1);
+      assert.equal(profile.available, true);
+      const code = profile.data.panel.code;
+      assert.deepEqual(profile.data, templates.find(row => row.code === code).payload);
+      assert.deepEqual(await query('lab', key), profile);
+      distinct.add(code);
+    }
+    assert.ok(distinct.size > 1);
+    const editableKey = newKey();
+    const original = await query('lab', editableKey);
+    const records = await api.request('GET', '/mock/v1/lab/records', 200);
+    const record = records.records.find(row => row.subjectKey === editableKey);
+    const edited = await api.request('PATCH', '/mock/v1/lab/records/' + record.id, 200, { available: true, data: payloads.lab });
+    assert.deepEqual(edited.data, { ...payloads.lab, panel: original.data.panel });
+    assert.deepEqual(await catalog(), templates);
+  });
+
+  await context.test('migra el resultado antiguo automático sin tocar otros orígenes', async () => {
+    const automatic = newKey();
+    const manual = newKey();
+    const unknown = newKey();
+    const tombstone = newKey();
+    const panelKey = newKey();
+    const modern = await query('lab', panelKey);
+    for (const [key, origin] of [[automatic, 'automatic'], [manual, 'manual'], [unknown, 'unknown']]) {
+      await pool.query("INSERT INTO siae_hra_apis.mock_profiles (service, subject_key, available, payload, origin) VALUES ('lab', $1, true, $2, $3)", [key, payloads.lab, origin]);
+    }
+    await pool.query("INSERT INTO siae_hra_apis.mock_profiles (service, subject_key, available, origin, deleted_at, version) VALUES ('lab', $1, false, 'manual', now(), 2)", [tombstone]);
+    const migration = await readFile(new URL('../database/migrations/009_upgrade_legacy_lab_results.sql', import.meta.url), 'utf8');
+    await pool.query(migration);
+    const upgraded = await query('lab', automatic);
+    assert.equal(upgraded.version, 2);
+    assert.equal(upgraded.data.panel.groups[0].name, 'Hematología');
+    assert.equal(upgraded.data.panel.groups.flatMap(group => group.rows).length, 18);
+    await pool.query(migration);
+    assert.deepEqual(await query('lab', automatic), upgraded);
+    assert.deepEqual(await query('lab', panelKey), modern);
+    for (const key of [manual, unknown]) {
+      assert.deepEqual(await query('lab', key), { simulated: true, available: true, data: payloads.lab, version: 1 });
+    }
+    assert.deepEqual(await query('lab', tombstone), { simulated: true, available: false, data: null, version: 2 });
+    snapshots.push({ service: 'lab', key: automatic, result: upgraded });
+  });
+
+  await context.test('100 referencias de cuatro modalidades, asignación concurrente y archivos privados', async () => {
+    const catalog = async () => (await pool.query('SELECT code, payload FROM siae_hra_apis.image_study_templates ORDER BY code')).rows;
+    const before = await catalog();
+    assert.equal(before.length, 100);
+    await pool.query(await readFile(new URL('../database/migrations/010_image_study_templates.sql', import.meta.url), 'utf8'));
+    await pool.query(await readFile(new URL('../database/migrations/012_mri_study_templates.sql', import.meta.url), 'utf8'));
+    assert.deepEqual(await catalog(), before);
+    assert.equal(new Set(before.map(row => row.payload.image.asset)).size, 100);
+    assert.deepEqual(before.filter(row => row.code.startsWith('RM-SIM-')).map(row => row.code),
+      Array.from({ length: 25 }, (_, i) => 'RM-SIM-' + String(i + 1).padStart(3, '0')));
+    const manifest = JSON.parse(await readFile(new URL('../data/images/manifest.json', import.meta.url), 'utf8'));
+    assert.equal(manifest.length, 100);
+    const files = (await readdir(new URL('../data/images/', import.meta.url))).filter(name => name.endsWith('.png')).sort();
+    assert.deepEqual(files, manifest.map(asset => asset.file).sort());
+    for (const dataset of ['organamnist', 'breastmnist', 'pneumoniamnist', 'figshare-brain-mri']) {
+      assert.equal(manifest.filter(asset => asset.dataset === dataset).length, 25);
+    }
+    const hashes = new Map(manifest.map(asset => [asset.file, asset.sha256]));
+    assert.equal(new Set(hashes.values()).size, 100);
+    for (const row of before) {
+      const file = row.payload.image.asset;
+      const bytes = await readFile(new URL('../data/images/' + file, import.meta.url));
+      assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      if (row.payload.image.dataset === 'figshare-brain-mri') {
+        assert.ok(bytes.readUInt32BE(16) > 0 && bytes.readUInt32BE(20) > 0);
+        for (let offset = 8; offset < bytes.length;) {
+          const size = bytes.readUInt32BE(offset);
+          assert.ok(['IHDR', 'IDAT', 'IEND'].includes(bytes.toString('ascii', offset + 4, offset + 8)));
+          offset += size + 12;
+        }
+        const info = manifest.find(asset => asset.file === file);
+        assert.deepEqual(Object.keys(info).sort(), ['dataset', 'file', 'sha256']);
+      } else assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [128, 128]);
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), hashes.get(file));
+    }
+    const key = newKey();
+    await api.request('POST', '/mock/v1/img/query', 400, { subjectKey: key });
+    for (const invalid of [[], ['invalid'], ['rx', 'rx']]) await images(key, invalid, 400);
+    const [first, ...parallel] = await Promise.all(Array.from({ length: 8 }, () => query('img', key)));
+    const modalities = ['tac', 'eco', 'rx', 'rm'];
+    const expectedDatasets = ['organamnist', 'breastmnist', 'pneumoniamnist', 'figshare-brain-mri'];
+    const all = await images(key, modalities);
+    for (const requested of [...modalities.map(type => [type]), ['rm', 'rx'], ['eco', 'tac', 'rm'], modalities]) {
+      const result = await images(key, requested);
+      assert.deepEqual(result.results, requested.map(type => all.results.find(item => item.modality === type)));
+    }
+    assert.deepEqual(all.results.map(item => item.data.image.dataset), expectedDatasets);
+    assert.equal(all.results[2].data.image.code, first.data.image.code);
+    assert.ok(first.available);
+    assert.equal(first.version, 1);
+    for (const same of parallel) assert.deepEqual(same, first);
+    const codes = new Set();
+    for (let i = 0; i < 12; i++) {
+      const profile = await query('img', newKey());
+      assert.ok(profile.available);
+      codes.add(profile.data.image.code);
+    }
+    assert.ok(codes.size > 1);
+    for (const dataset of ['organamnist', 'breastmnist', 'pneumoniamnist', 'figshare-brain-mri']) {
+      const { asset } = before.find(row => row.payload.image.dataset === dataset).payload.image;
+      const assetPath = api.origin + '/mock/v1/img/assets/' + asset;
+      assert.equal((await fetch(assetPath)).status, 401);
+      const response = await fetch(assetPath, { headers: { Authorization: 'Bearer ' + token } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-type'), 'image/png');
+      assert.equal(createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex'), hashes.get(asset));
+    }
+    snapshots.push({ service: 'img', key, result: first });
+    for (const origin of ['automatic', 'manual', 'unknown']) {
+      const legacy = newKey();
+      await pool.query("INSERT INTO siae_hra_apis.mock_profiles(service,subject_key,available,payload,origin,modality) VALUES ('img',$1,true,$2,$3,'rx')",
+        [legacy, payloads.img, origin]);
+      const profile = await query('img', legacy);
+      if (origin === 'automatic') {
+        assert.equal(profile.version, 2);
+        assert.ok(profile.data.image);
+        snapshots.push({ service: 'img', key: legacy, result: profile });
+      } else assert.deepEqual(profile.data.reports, payloads.img.reports);
+    }
+  });
+
+  await context.test('asigna perfiles disponibles de Laboratorio e Imágenes y valida acceso', async () => {
     for (const service of ['lab', 'img']) {
       await query(service, newKey(), 401, null);
       await query(service, newKey(), 403, 'token-ficticio-invalido');
       await query(service, '00000001', 400);
       const observed = new Set();
-      for (let index = 0; index < 48 && observed.size < 2; index++) {
+      for (let index = 0; index < 1; index++) {
         const key = newKey();
         const result = await query(service, key);
         assert.equal(result.simulated, true);
@@ -224,14 +465,15 @@ test('API-T004: laboratorio, imágenes y recepción de órdenes', { timeout: 60_
           assert.match(result.data.results[0].result, /^Resultado ficticio /);
           assert.equal(result.data.results[0].status, 'disponible');
         } else {
-          assert.match(result.data.reports[0].report, /^Informe ficticio /);
+          assert.match(result.data.image.code, /^(IMG|RM)-SIM-[0-9]{3}$/);
+          assert.equal(result.data.reports[0].report, 'Ejemplo académico sin interpretación diagnóstica');
           assert.match(result.data.reports[0].date, /^\d{4}-\d{2}-\d{2}$/);
         }
         if (!observed.has(result.available)) snapshots.push({ service, key, result });
         observed.add(result.available);
         assert.deepEqual(await query(service, key), result);
       }
-      assert.deepEqual(observed, new Set([true, false]));
+      assert.deepEqual(observed, new Set([true]));
     }
   });
 
@@ -400,12 +642,14 @@ test('API-T005: órdenes y solicitudes de farmacia y banco de sangre', { timeout
       img: { reports: [{ date: '2025-05-12', study: 'Radiografía simulada', report: 'Informe ficticio A' }] },
     };
     const snapshots = [];
+    const lookup = (service, key) => post(service + '/query', service === 'img'
+      ? { subjectKey: key, modalities: ['rx', 'tac', 'eco', 'rm'] } : { subjectKey: key }, 200);
     for (const [service, data] of Object.entries(fixtures)) {
       await post(service + '/records', { subjectKey, available: true, data }, 201);
       await post(service + '/records', { subjectKey: otherKey, available: false }, 201);
       for (const key of keys) {
-        const profile = await post(service + '/query', { subjectKey: key }, 200);
-        assert.equal(profile.available, key === subjectKey);
+        const profile = await lookup(service, key);
+        assert.equal(service === 'img' ? profile.results.every(item => item.available) : profile.available, key === subjectKey);
         snapshots.push({ service, key, profile });
       }
     }
@@ -419,7 +663,7 @@ test('API-T005: órdenes y solicitudes de farmacia y banco de sangre', { timeout
     api = await startServer();
     assert.deepEqual(await api.request('GET', '/healthz', 200, undefined, null), { status: 'ok' });
     for (const { service, key, profile } of snapshots) {
-      assert.deepEqual(await post(service + '/query', { subjectKey: key }, 200), profile);
+      assert.deepEqual(await lookup(service, key), profile);
     }
     for (const [destination, order] of orders) {
       const path = '/mock/v1/orders/' + order.id;

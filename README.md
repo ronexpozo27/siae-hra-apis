@@ -36,6 +36,12 @@ que crean.
 
 ## Consultas y gestión de perfiles simulados
 
+La migración `006_clinical_history_templates.sql` crea 100 plantillas sintéticas (`HC-SIM-001` a `HC-SIM-100`). El seed puede repetirse. Cada `subjectKey` nuevo de `hc` recibe una copia aleatoria persistente en `mock_profiles`. Los perfiles previos, incluso ausencias y bajas lógicas, conservan su resultado. La respuesta mantiene `attentions` y añade `summary` para las nuevas asignaciones. Editar las revisiones afecta solo a la copia del sujeto. La migración `007_mock_profile_origin.sql` añade procedencia. Las ausencias de generación automática identificables se recuperan al consultar el sujeto. Una ausencia histórica sin procedencia se conserva hasta confirmar su origen.
+
+La migración `008_lab_result_templates.sql` crea exactamente 100 perfiles `LAB-SIM-001` a `LAB-SIM-100`. Las nuevas claves reciben una copia aleatoria y persistente. La API conserva `results` y añade `panel` en los perfiles de catálogo. Solo se recuperan ausencias de procedencia automática comprobada; las manuales, las ambiguas y las bajas se conservan. La migración `009_upgrade_legacy_lab_results.sql` asigna un panel a los resultados antiguos de origen automático comprobado y conserva los desconocidos hasta que se confirme su conversión.
+
+La migración `010_image_study_templates.sql` incorpora 75 referencias MedMNIST+. La migración `012_mri_study_templates.sql` agrega 25 resonancias de Jun Cheng (Figshare), `RM-SIM-001` a `RM-SIM-025`. El catálogo reúne 100 referencias académicas con asignación persistente por `subjectKey`. Para consultar Imágenes, envía `{"subjectKey":"…","modalities":["tac","eco","rx","rm"]}` con al menos una modalidad distinta a `POST /mock/v1/img/query`. Devuelve `{simulated:true, results:[...]}` con un perfil por modalidad y en el orden solicitado. `013_image_modalities.sql` conserva los códigos existentes y amplía la clave de persistencia. Las bajas antiguas sin modalidad se conservan a nivel de sujeto. El endpoint protegido `GET /mock/v1/img/assets/{name}` entrega los PNG. La migración `011_legacy_image_profile_origin.sql` reconoce únicamente el origen automático demostrable. Los registros manuales, las bajas y los de origen indeterminado se conservan. Consulta [la atribución y licencia](data/images/ATTRIBUTION.md). Los NPZ originales se conservan localmente en `data/datasets` y se excluyen de Git. El ZIP original de Figshare se descarga temporalmente y se excluye de Git. `scripts/export-figshare-mri.py` verifica su MD5 y extrae solo la matriz de píxeles usando h5py y Pillow. `scripts/export-medmnist.ps1` verifica los MD5 oficiales y vuelve a generar las muestras y su manifiesto.
+
 Usa `hc` para historial clínico, `insurance` para seguros, `lab` para laboratorio
 e `img` para imágenes en las rutas bajo
 `/mock/v1/{service}`. Envía `Authorization: Bearer <token-del-servicio>` y
@@ -87,7 +93,7 @@ Los errores devuelven `simulated: true` y un mensaje `error`. Los códigos son
 
 ### Laboratorio e imágenes
 
-Envía `POST /mock/v1/lab/query` o `POST /mock/v1/img/query` con el mismo formato
+Envía `POST /mock/v1/lab/query` con el mismo formato
 `{"subjectKey":"..."}` descrito arriba. Una consulta sin resultados devuelve
 `available: false` con `data: null` y conserva esa ausencia en consultas posteriores.
 
@@ -210,3 +216,7 @@ $env:API_T005_RESTART_POSTGRES = '1'
 node --env-file-if-exists=.env --test --test-concurrency=1 tests/clinical-api.test.mjs
 Remove-Item Env:API_T005_RESTART_POSTGRES
 ```
+
+## Seguros simulados
+
+La migración `014_insurance_catalog.sql` registra diez planes activos y la entrada inactiva SEG-011 para un estado simulado independiente. La asignación usa los pesos del catálogo. Los registros conocidos reciben una referencia de plan sin cambiar el nombre previamente guardado. SIS, EsSalud u Otra sin equivalencia concreta se conservan. El catálogo activo está en `GET /mock/v1/insurance/catalog`.

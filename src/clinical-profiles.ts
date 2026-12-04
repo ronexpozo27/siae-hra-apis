@@ -1,44 +1,23 @@
-import { randomInt } from 'node:crypto';
+import type { PoolClient } from 'pg';
+import { generateInsurance } from './insurance-catalog';
 import type { Candidate, MockService } from './mock-profiles';
 
 const insurers = ['SIS', 'EsSalud', 'MAPFRE', 'Pacífico', 'Rímac', 'La Positiva', 'Sanitas'];
 const attentionTypes = ['Evaluación simulada', 'Control simulado', 'Seguimiento simulado'];
 const exams = ['Hemograma simulado', 'Panel simulado de laboratorio'];
-const studies = ['Radiografía simulada', 'Ecografía simulada'];
+const studies = ['Radiografía simulada', 'Ecografía simulada', 'Tomografía simulada', 'Resonancia magnética simulada'];
 const labResults = ['Resultado ficticio A', 'Resultado ficticio B'];
-const imageReports = ['Informe ficticio A', 'Informe ficticio B'];
+const imageReports = ['Informe ficticio A', 'Informe ficticio B', 'Ejemplo académico sin interpretación diagnóstica'];
 
-function pastDate(days: number): string {
-  return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
-}
+const templates = { hc: 'clinical_history_templates', lab: 'lab_result_templates', img: 'image_study_templates' } as const;
 
-export function generateClinicalProfile(service: MockService): Candidate {
-  if (randomInt(2) === 0) return { available: false, data: null };
-  if (service === 'insurance') {
-    return { available: true, data: { insurer: insurers[randomInt(insurers.length)] } };
-  }
-
-  const recentOffset = randomInt(1, 180);
-  if (service === 'lab') {
-    return { available: true, data: { results: [{
-      date: pastDate(recentOffset),
-      exam: exams[randomInt(exams.length)],
-      result: labResults[randomInt(labResults.length)],
-      status: 'disponible',
-    }] } };
-  }
-  if (service === 'img') {
-    return { available: true, data: { reports: [{
-      date: pastDate(recentOffset),
-      study: studies[randomInt(studies.length)],
-      report: imageReports[randomInt(imageReports.length)],
-    }] } };
-  }
-  const attentions = Array.from({ length: randomInt(1, 4) }, (_, index) => ({
-    date: pastDate(recentOffset + index * 180),
-    type: attentionTypes[randomInt(attentionTypes.length)],
-  }));
-  return { available: true, data: { attentions } };
+export async function generateClinicalProfile(service: MockService, client: PoolClient): Promise<Candidate> {
+  if (service === 'insurance') return generateInsurance(client);
+  const { rows: [template] } = await client.query<{ payload: Extract<Candidate, { available: true }>['data'] }>(
+    'SELECT payload FROM siae_hra_apis.' + templates[service] + ' ORDER BY random() LIMIT 1',
+  );
+  if (!template) throw new Error('Catálogo de perfiles sintéticos vacío.');
+  return { available: true, data: template.payload };
 }
 
 export function objectBody(value: unknown): value is Record<string, unknown> {

@@ -13,12 +13,16 @@ Ejecutar una tarea por vez. Registrar evidencia y marcarla únicamente al cumpli
 - Evidencia: compilación y pruebas de integración correctas. Veinte consultas concurrentes desde dos pools generaron una sola fila y la misma respuesta. Se verificaron claves y servicios independientes, ausencia estable y perfiles idénticos tras reiniciar Express y PostgreSQL. Las migraciones repetidas conservaron sus registros y `GET /healthz` respondió HTTP 200 antes y después del reinicio.
 
 ## API-T003 — HC y seguros
+- La migración `014_insurance_catalog.sql` registra diez planes activos y la entrada inactiva SEG-011 para un estado simulado independiente. La asignación usa los pesos del catálogo. Los registros conocidos reciben una referencia de plan sin cambiar el nombre previamente guardado. SIS, EsSalud u Otra sin equivalencia concreta se conservan. El catálogo activo está en `GET /mock/v1/insurance/catalog`.
+- Mejora local de HC: 100 plantillas sintéticas, asignación aleatoria persistente para claves nuevas y conservación de perfiles previos. Seed idempotente, asignación concurrente y reinicios verificados. Recuperación de ausencias de origen automático con conservación de bajas y ausencias manuales (24 pruebas).
 - Mejora local: los nuevos perfiles pueden generar Sanitas y conservan los siete tipos del catálogo solicitado. Los resultados previos, incluido Otra, se preservan. Compilación y 22 pruebas aprobadas, con persistencia verificada.
 - [x] Consultas y CRUD de datos sintéticos.
 - Aceptación: Disponibilidad coherente y estable.
 - Evidencia: compilación y 10 pruebas locales aprobadas, incluidas las regresiones de API-T002. Las consultas y el CRUD preservaron disponibilidad, datos y versión por servicio y sujeto. Se comprobaron las respuestas disponibles y ausentes después de reiniciar Express, la ausencia persistente al eliminar, los rechazos 400/401/403, la respuesta 503 ante fallo de PostgreSQL y `GET /healthz` público con HTTP 200.
 
 ## API-T004 — Laboratorio e imágenes
+- Imágenes: 100 referencias académicas de MedMNIST+ y Figshare, con 25 por modalidad con atribución CC BY 4.0, asignación persistente y descarga autenticada de PNG. Selección de una a cuatro modalidades y persistencia por sujeto y modalidad verificadas.
+- Laboratorio: 100 plantillas idempotentes, asignación persistente, recuperación de ausencias automáticas y conservación de cambios manuales. Se verificaron concurrencia y reinicios de Express y PostgreSQL.
 - [x] Consultas y CRUD sintéticos; recepción de órdenes.
 - Aceptación: Resultados estables y órdenes idempotentes.
 - Evidencia: compilación, migraciones repetibles y 14 pruebas locales aprobadas. Laboratorio e imágenes conservaron resultados disponibles y ausentes, y el CRUD mantuvo el versionado y borrado lógico. Dieciséis envíos concurrentes con la misma clave devolvieron la misma orden. Los perfiles y la orden se conservaron tras reiniciar Express y PostgreSQL, con `GET /healthz` en HTTP 200.
